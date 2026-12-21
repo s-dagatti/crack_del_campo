@@ -1006,10 +1006,36 @@ def generar_pdf_basic_una_pagina(registro, posiciones, evolucion,
                        linewidth=0, facecolor=color))
     def txt(x,y,text,size=9,color="#20372B",weight="normal",ha="left"):
         fig.text(x,y,str(text),fontsize=size,color=color,fontweight=weight,ha=ha,va="center")
-    box(.055,.91,.89,.065,"#14532D")
-    txt(.08,.949,"CRACK DEL CAMPO",17,"white","bold")
-    txt(.08,.924,"INFORME DE PARTICIPANTE  |  BASIC",8,"#D9F99D","bold")
-    txt(.92,.942,"TRACTORES",8,"white","bold","right")
+    # Encabezado: logos originales, sin estirarlos ni deformarlos.
+    # Se buscan en la carpeta del script y en carpetas de recursos comunes.
+    from pathlib import Path
+    def insertar_logo(nombre, rectangulo):
+        carpetas = [Path(__file__).resolve().parent,
+                    Path(__file__).resolve().parent / "assets",
+                    Path(__file__).resolve().parent / "images",
+                    Path(__file__).resolve().parent / "logos",
+                    Path.cwd()]
+        ruta = next((carpeta / nombre for carpeta in carpetas
+                     if (carpeta / nombre).is_file()), None)
+        if ruta is None:
+            return False
+        try:
+            imagen = plt.imread(str(ruta))
+            eje_logo = fig.add_axes(rectangulo)
+            eje_logo.imshow(imagen)
+            eje_logo.set_aspect("equal", adjustable="box")
+            eje_logo.axis("off")
+            return True
+        except (OSError, ValueError):
+            return False
+    box(.055,.905,.89,.072,"#14532D")
+    # Recuadros blancos en los extremos para preservar los colores de marca.
+    box(.065,.915,.135,.053,"#FFFFFF")
+    box(.805,.915,.13,.053,"#FFFFFF")
+    insertar_logo("isg.png", [.073,.920,.119,.043])
+    insertar_logo("john-deere-logo.png", [.813,.920,.114,.043])
+    txt(.5,.947,"CRACK DEL CAMPO",15,"white","bold","center")
+    txt(.5,.923,"INFORME DE PARTICIPANTE  |  BASIC",7.5,"#D9F99D","bold","center")
     # Participant information as compact two-column table.
     box(.055,.755,.89,.137,"#F0F7F1")
     txt(.075,.872,"DATOS DEL PARTICIPANTE",10,"#166534","bold")
