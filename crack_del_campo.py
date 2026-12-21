@@ -1626,15 +1626,29 @@ with tab_general:
                 )
             ),
         )
+        # Última semana disponible dentro de los filtros activos.
+        # Se calcula sobre el histórico, no sobre el consolidado.
+        ultima_semana_basic = basic_historico.iloc[0:0].copy()
+        if not basic_historico.empty and "fecha_fin" in basic_historico.columns:
+            fechas_basic = pd.to_datetime(
+                basic_historico["fecha_fin"], errors="coerce", dayfirst=True
+            )
+            if fechas_basic.notna().any():
+                ultima_semana_basic = basic_historico.loc[
+                    fechas_basic.eq(fechas_basic.max())
+                ].copy()
         c4.metric(
-            "Score Basic",
+            "AutoTrac última semana",
             formatear_porcentaje_tecnologia(
-                porcentaje_tecnologia(
-                    basic,
-                    "autotrac",
-                )
+                porcentaje_tecnologia(ultima_semana_basic, "autotrac")
             ),
         )
+        if not ultima_semana_basic.empty:
+            st.caption(
+                "Última semana disponible: "
+                f"{pd.to_datetime(ultima_semana_basic['fecha_fin'].iloc[0], dayfirst=True):%d/%m/%Y} "
+                "(fecha de cierre)."
+            )
         # =================================================
         # EVOLUCIÓN TEMPORAL BASIC
         # =================================================
