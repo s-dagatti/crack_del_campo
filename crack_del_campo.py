@@ -31,7 +31,7 @@ st.caption("Seguimiento de participantes")
 # =====================================================
 # Cambiar esta versión obliga a Streamlit a reconstruir
 # el dataframe cuando se modifica la lógica del tablero.
-CACHE_VERSION = "elite_ocio_directo_v8"
+CACHE_VERSION = "elite_score_radar_v9"
 @st.cache_data(ttl=3600)
 def load_data(cache_version):
     """
@@ -612,6 +612,19 @@ def consolidar_periodo(df):
         )
         .agg(agregaciones)
     )
+    # Score Elite del período: promedio simple de los mismos porcentajes
+    # que muestra el radar. Se excluyen tecnologías sin uso válido (>=1 %)
+    # y se incorpora el ocio controlable informado, sin invertirlo.
+    if "categoria" in consolidado.columns:
+        mascara_elite_periodo = consolidado["categoria"].astype(str).str.upper().eq("ELITE")
+        columnas_score = [c for c in METRICAS_TECNOLOGIA_ELITE if c in consolidado.columns]
+        if "ocio_controlable" in consolidado.columns:
+            columnas_score.append("ocio_controlable")
+        if columnas_score:
+            valores_score = consolidado[columnas_score].apply(pd.to_numeric, errors="coerce")
+            consolidado.loc[mascara_elite_periodo, "score_elite"] = (
+                valores_score.loc[mascara_elite_periodo].mean(axis=1, skipna=True)
+            )
     # La intervención se recalcula a partir del score promedio
     # del período, sin modificar los promedios tecnológicos.
     clasificacion = consolidado.copy()
