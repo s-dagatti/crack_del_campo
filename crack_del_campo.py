@@ -1,5 +1,11 @@
 
 import io
+import base64
+import re
+import time
+from datetime import datetime
+from io import StringIO
+import requests
 import textwrap
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -24,6 +30,109 @@ st.set_page_config(
     page_icon="🚜",
     layout="wide",
 )
+
+# =====================================================
+# ACCESO Y AUDITORÍA - CRACK DEL CAMPO | TRACTORES
+# Misma base compartida que Checklist: reportes-seguridad-db.
+# =====================================================
+REGISTRO_REPO = "suyai-d/reportes-seguridad-db"
+REGISTRO_BRANCH = "main"
+REGISTRO_USUARIOS = "usuarios_permitidos.csv"
+REGISTRO_ARCHIVO = "registro_actividad.csv"
+REGISTRO_NOMBRE = "crack del campo - tractores"
+
+def _github_crack(method, archivo, payload=None):
+    token = st.secrets.get("GITHUB_TOKEN", "")
+    if not token:
+        raise RuntimeError("Falta GITHUB_TOKEN en los secretos de Streamlit.")
+    url = f"https://api.github.com/repos/{REGISTRO_REPO}/contents/{archivo}"
+    headers = {"Authorization": f"Bearer {token}",
+               "Accept": "application/vnd.github+json",
+               "X-GitHub-Api-Version": "2022-11-28"}
+    respuesta = requests.request(method, url, headers=headers,
+                                 json=payload, params={"ref": REGISTRO_BRANCH} if method == "GET" else None,
+                                 timeout=12)
+    if not respuesta.ok:
+        raise RuntimeError(f"GitHub respondió {respuesta.status_code}: {respuesta.text[:180]}")
+    return respuesta.json()
+
+def _leer_csv_crack(nombre):
+    archivo = _github_crack("GET", nombre)
+    contenido = base64.b64decode(archivo["content"]).decode("utf-8-sig")
+    return pd.read_csv(StringIO(contenido), dtype=str, keep_default_na=False), archivo["sha"]
+
+def verificar_usuario_crack(usuario):
+    usuario = usuario.strip().upper()
+    if not re.fullmatch(r"X[0-9]+", usuario):
+        return False
+    df_usuarios, _ = _leer_csv_crack(REGISTRO_USUARIOS)
+    if "usuarios" not in df_usuarios.columns:
+        raise RuntimeError("El archivo de usuarios no contiene la columna 'usuarios'.")
+    permitidos = df_usuarios["usuarios"].astype(str).str.strip().str.upper()
+    return usuario in set(permitidos)
+
+def registrar_actividad_crack(usuario, accion, organizacion=""):
+    """Escribe el evento y confirma que GitHub aceptó el commit; reintenta conflictos SHA."""
+    if not usuario or not re.fullmatch(r"X[0-9]+", usuario):
+        raise ValueError("Usuario no válido para auditoría.")
+    nueva_fila = {"fecha_hora": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                  "usuario": usuario.upper(), "accion": accion,
+                  "cliente": str(organizacion or "No especificado").strip()}
+    for intento in range(3):
+        df_log, sha = _leer_csv_crack(REGISTRO_ARCHIVO)
+        for columna in ("fecha_hora", "usuario", "accion", "cliente"):
+            if columna not in df_log.columns:
+                raise RuntimeError(f"Falta la columna {columna} en el registro de actividad.")
+        df_log = pd.concat([df_log, pd.DataFrame([nueva_fila])], ignore_index=True)
+        csv = df_log.to_csv(index=False)
+        payload = {"message": f"Log {REGISTRO_NOMBRE}: {usuario} - {accion}",
+                   "content": base64.b64encode(csv.encode("utf-8")).decode("ascii"),
+                   "sha": sha, "branch": REGISTRO_BRANCH}
+        try:
+            _github_crack("PUT", REGISTRO_ARCHIVO, payload)
+            return True
+        except RuntimeError as exc:
+            if "409" not in str(exc) or intento == 2:
+                raise
+            time.sleep(.3 * (intento + 1))
+    return False
+
+def registrar_descarga_crack(organizacion):
+    try:
+        registrar_actividad_crack(
+            st.session_state["crack_usuario"],
+            "Exportó crack del campo - tractores a PDF",
+            organizacion,
+        )
+        st.session_state["crack_ultimo_log"] = "✅ Exportación registrada en seguimiento."
+    except Exception as exc:
+        st.session_state["crack_ultimo_log"] = f"⚠️ No se pudo registrar la exportación: {exc}"
+
+if not st.session_state.get("crack_autenticado", False):
+    st.subheader("🔐 Acceso a Crack del Campo | Tractores")
+    with st.form("crack_login"):
+        legajo_crack = st.text_input("Ingresá tu legajo X", placeholder="X000000").strip().upper()
+        ingresar_crack = st.form_submit_button("Ingresar al tablero", type="primary")
+    if ingresar_crack:
+        try:
+            if verificar_usuario_crack(legajo_crack):
+                st.session_state["crack_usuario"] = legajo_crack
+                st.session_state["crack_autenticado"] = True
+                try:
+                    registrar_actividad_crack(legajo_crack, "Ingreso a crack del campo - tractores")
+                except Exception as exc:
+                    st.warning(f"Acceso autorizado, pero no se registró el ingreso: {exc}")
+                st.rerun()
+            else:
+                st.error("Legajo no autorizado o formato inválido.")
+        except Exception as exc:
+            st.error(f"No se pudo validar el legajo: {exc}")
+    st.stop()
+
+st.sidebar.caption(f"Usuario: {st.session_state['crack_usuario']}")
+if st.session_state.get("crack_ultimo_log"):
+    st.info(st.session_state.pop("crack_ultimo_log"))
+
 st.title("Crack del Campo | Tractores")
 st.caption("Seguimiento de participantes")
 # =====================================================
@@ -2868,6 +2977,8 @@ with tab_informe:
                     mime="application/pdf",
                     use_container_width=True,
                     type="primary",
+                    on_click=registrar_descarga_crack,
+                    args=(texto_seguro(registro.get("organizacion"), "No especificado"),),
                 )
                 if figura_evolucion is not None:
                     plt.close(figura_evolucion)
