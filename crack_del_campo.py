@@ -790,11 +790,8 @@ def construir_evolucion_participante(
     if categoria == "BASIC":
         return construir_evolucion_semanal(
             participante,
-            metricas=["autotrac", "score_basic"],
-            nombres_metricas={
-                "autotrac": "AutoTrac",
-                "score_basic": "Score Basic",
-            },
+            metricas=["autotrac"],
+            nombres_metricas={"autotrac": "AutoTrac"},
         )
     return construir_evolucion_semanal(
         participante,
@@ -966,6 +963,11 @@ def crear_figura_evolucion(evolucion, categoria):
     """Crea una figura reutilizable para pantalla y PDF."""
     if evolucion.empty:
         return None
+    if categoria == "BASIC":
+        # Omitir semanas sin uso válido, sin dibujar saltos ni ceros ficticios.
+        evolucion = evolucion.dropna(subset=["AutoTrac"])
+        if evolucion.empty:
+            return None
     figura, eje = plt.subplots(figsize=(9, 4.8))
     for columna in evolucion.columns:
         eje.plot(
@@ -997,6 +999,9 @@ def generar_pdf_informe(
     recomendaciones,
     figura_radar=None,
     figura_evolucion=None,
+    autotrac_ultima_semana=None,
+    fecha_ultima_semana=None,
+    periodo_analizado=None,
 ):
     """Genera el PDF descargable en memoria."""
     buffer = io.BytesIO()
@@ -1028,6 +1033,9 @@ def generar_pdf_informe(
             ("Sucursal", texto_seguro(registro.get("sucursal"))),
             ("N.º de serie", texto_seguro(registro.get("numero_serie"))),
             ("Período", (
+                f"{periodo_analizado[0]:%d/%m/%Y} al {periodo_analizado[1]:%d/%m/%Y}"
+                if categoria == "BASIC" and periodo_analizado is not None
+                else (
                 f"{registro.get('fecha_inicio'):%d/%m/%Y} al "
                 f"{registro.get('fecha_fin'):%d/%m/%Y}"
                 if (
@@ -1035,6 +1043,7 @@ def generar_pdf_informe(
                     and pd.notna(registro.get("fecha_fin"))
                 )
                 else "Sin informar"
+                )
             )),
         ]
         for etiqueta, valor in datos:
@@ -1051,7 +1060,8 @@ def generar_pdf_informe(
         portada.text(
             0.08,
             y,
-            f"Score {categoria.title()}: {score:.1f}",
+            (f"AutoTrac promedio: {formatear_porcentaje_tecnologia(valor_tecnologia_registro(registro, 'autotrac'))}"
+             if categoria == "BASIC" else f"Score {categoria.title()}: {score:.1f}"),
             fontsize=15,
             fontweight="bold",
             color="#2E7D32",
@@ -1102,7 +1112,10 @@ def generar_pdf_informe(
                         )
                     ),
                 ),
-                ("Score Basic", f"{score:.1f}"),
+                ("AutoTrac última semana" + (
+                    f" (cierre {fecha_ultima_semana:%d/%m/%Y})"
+                    if fecha_ultima_semana is not None else ""
+                ), formatear_porcentaje_tecnologia(autotrac_ultima_semana)),
             ]
         else:
             indicadores = [
@@ -2221,10 +2234,20 @@ with tab_informe:
         "Las posiciones se calculan contra participantes de la misma "
         "categoría durante el período seleccionado."
     )
-    historico_informe = filtrar_periodo_informe(
-        df,
-        periodo_seleccionado,
+    # Selector independiente para definir el intervalo de este informe.
+    rango_informe = st.date_input(
+        "Fechas a analizar en el informe",
+        value=(fecha_minima.date(), fecha_maxima.date())
+        if pd.notna(fecha_minima) and pd.notna(fecha_maxima) else (),
+        min_value=fecha_minima.date() if pd.notna(fecha_minima) else None,
+        max_value=fecha_maxima.date() if pd.notna(fecha_maxima) else None,
+        key="periodo_informe_individual",
     )
+    if not isinstance(rango_informe, (tuple, list)) or len(rango_informe) != 2:
+        st.info("Seleccioná las dos fechas del período para generar el informe.")
+        st.stop()
+    periodo_informe = tuple(pd.Timestamp(f).normalize() for f in rango_informe)
+    historico_informe = filtrar_periodo_informe(df, periodo_informe)
     basic_informe = consolidar_periodo(
         historico_informe[
             historico_informe["categoria"] == "BASIC"
@@ -2322,7 +2345,7 @@ with tab_informe:
                     predeterminado="",
                 )
                 columna_score_informe = (
-                    "score_basic"
+                    "autotrac"
                     if categoria_informe == "BASIC"
                     else "score_elite"
                 )
@@ -2365,8 +2388,12 @@ with tab_informe:
                 )
                 c1, c2, c3, c4 = st.columns(4)
                 c1.metric(
-                    f"Score {categoria_informe.title()}",
-                    f"{score_informe:.1f}",
+                    "AutoTrac promedio" if categoria_informe == "BASIC"
+                    else f"Score {categoria_informe.title()}",
+                    formatear_porcentaje_tecnologia(
+                        valor_tecnologia_registro(registro, "autotrac")
+                    ) if categoria_informe == "BASIC"
+                    else f"{score_informe:.1f}",
                 )
                 c2.metric(
                     "Posición Conci",
@@ -2402,53 +2429,33 @@ with tab_informe:
                         categoria_informe,
                     )
                     st.markdown("#### Indicadores Basic")
-                    ultimo_autotrac = valor_tecnologia_registro(
-                        registro,
-                        "autotrac",
-                    )
-                    delta_autotrac = None
-                    delta_score = None
-                    if len(evolucion_informe) >= 2:
-                        if "AutoTrac" in evolucion_informe:
-                            valores_autotrac = pd.to_numeric(
-                                evolucion_informe["AutoTrac"],
-                                errors="coerce",
-                            ).dropna()
-                            if len(valores_autotrac) >= 2:
-                                delta_autotrac = (
-                                    valores_autotrac.iloc[-1]
-                                    - valores_autotrac.iloc[-2]
-                                )
-                        if "Score Basic" in evolucion_informe:
-                            delta_score = (
-                                evolucion_informe[
-                                    "Score Basic"
-                                ].iloc[-1]
-                                - evolucion_informe[
-                                    "Score Basic"
-                                ].iloc[-2]
-                            )
+                    # Promedio del período: ya consolidado por máquina.
+                    promedio_autotrac = valor_tecnologia_registro(registro, "autotrac")
+                    # Última semana cronológica, aunque no tenga actividad válida.
+                    historico_maquina = historico_informe.loc[
+                        (historico_informe["categoria"] == "BASIC")
+                        & (historico_informe["numero_serie"] == numero_serie_informe)
+                    ].copy()
+                    ultima_fecha = None
+                    autotrac_ultima = None
+                    if not historico_maquina.empty:
+                        fechas = pd.to_datetime(historico_maquina["fecha_fin"], errors="coerce")
+                        if fechas.notna().any():
+                            ultima_fecha = fechas.max()
+                            semana = historico_maquina.loc[fechas.eq(ultima_fecha)]
+                            autotrac_ultima = porcentaje_tecnologia(semana, "autotrac")
                     metrica1, metrica2 = st.columns(2)
                     metrica1.metric(
-                        "AutoTrac",
-                        formatear_porcentaje_tecnologia(
-                            ultimo_autotrac
-                        ),
-                        (
-                            f"{delta_autotrac:+.1f} puntos"
-                            if delta_autotrac is not None
-                            else None
-                        ),
+                        "AutoTrac promedio del período",
+                        formatear_porcentaje_tecnologia(promedio_autotrac),
                     )
                     metrica2.metric(
-                        "Score Basic",
-                        f"{score_informe:.1f}",
-                        (
-                            f"{delta_score:+.1f} puntos"
-                            if delta_score is not None
-                            else None
-                        ),
+                        "AutoTrac última semana",
+                        formatear_porcentaje_tecnologia(autotrac_ultima),
                     )
+                    if ultima_fecha is not None:
+                        st.caption(f"Última semana analizada: cierre {ultima_fecha:%d/%m/%Y}")
+                    st.caption("La evolución omite semanas sin valores válidos de AutoTrac (nulos o inferiores al 1 %).")
                     st.markdown(
                         "#### Evolución de las últimas semanas"
                     )
@@ -2514,6 +2521,9 @@ with tab_informe:
                     recomendaciones=recomendaciones,
                     figura_radar=figura_radar,
                     figura_evolucion=figura_evolucion,
+                    autotrac_ultima_semana=autotrac_ultima if categoria_informe == "BASIC" else None,
+                    fecha_ultima_semana=ultima_fecha if categoria_informe == "BASIC" else None,
+                    periodo_analizado=periodo_informe,
                 )
                 nombre_serie_archivo = (
                     texto_seguro(numero_serie_informe, "sin_serie")
