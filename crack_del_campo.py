@@ -1010,14 +1010,16 @@ def generar_pdf_basic_una_pagina(registro, posiciones, evolucion,
     # Se buscan en la carpeta del script y en carpetas de recursos comunes.
     from pathlib import Path
     def insertar_logo(nombre, rectangulo):
-        carpetas = [Path(__file__).resolve().parent,
-                    Path(__file__).resolve().parent / "assets",
-                    Path(__file__).resolve().parent / "images",
-                    Path(__file__).resolve().parent / "logos",
-                    Path.cwd()]
+        base = Path(__file__).resolve().parent
+        carpetas = [base, base / "assets", base / "images", base / "logos",
+                    base / "static", base / "data", Path.cwd()]
         ruta = next((carpeta / nombre for carpeta in carpetas
                      if (carpeta / nombre).is_file()), None)
         if ruta is None:
+            # También permite logos guardados en subcarpetas del repositorio.
+            ruta = next((f for f in base.rglob(nombre) if f.is_file()), None)
+        if ruta is None:
+            st.warning(f"No se encontró {nombre}. Guardalo junto al archivo .py o en assets/.")
             return False
         try:
             imagen = plt.imread(str(ruta))
@@ -1025,13 +1027,13 @@ def generar_pdf_basic_una_pagina(registro, posiciones, evolucion,
             eje_logo.imshow(imagen)
             eje_logo.set_aspect("equal", adjustable="box")
             eje_logo.axis("off")
+            eje_logo.patch.set_alpha(0)
             return True
-        except (OSError, ValueError):
+        except (OSError, ValueError) as error:
+            st.warning(f"No se pudo leer el logo {nombre}: {error}")
             return False
     box(.055,.905,.89,.072,"#14532D")
-    # Recuadros blancos en los extremos para preservar los colores de marca.
-    box(.065,.915,.135,.053,"#FFFFFF")
-    box(.805,.915,.13,.053,"#FFFFFF")
+    # Sin recuadros blancos: las áreas de los logos son transparentes.
     insertar_logo("isg.png", [.073,.920,.119,.043])
     insertar_logo("john-deere-logo.png", [.813,.920,.114,.043])
     txt(.5,.947,"CRACK DEL CAMPO",15,"white","bold","center")
