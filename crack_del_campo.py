@@ -31,7 +31,7 @@ st.caption("Seguimiento de participantes")
 # =====================================================
 # Cambiar esta versión obliga a Streamlit a reconstruir
 # el dataframe cuando se modifica la lógica del tablero.
-CACHE_VERSION = "elite_score_por_periodo_v7"
+CACHE_VERSION = "elite_ocio_directo_v8"
 @st.cache_data(ttl=3600)
 def load_data(cache_version):
     """
@@ -154,7 +154,7 @@ def ajustar_scores_tecnologia(df):
     - BASIC: score_basic es igual a AutoTrac; un nulo aporta 0.
     - ELITE: score_elite es el promedio de los componentes
       tecnológicos; un nulo aporta 0.
-    - El control del ocio participa como 100 - ocio_controlable
+    - El control del ocio participa con su porcentaje directo (mayor = mejor)
       solamente cuando ocio_controlable está informado.
     - Los valores desde 0 % hasta menos de 1 % participan del
       score con su valor real.
@@ -206,9 +206,7 @@ def ajustar_scores_tecnologia(df):
             resultado["ocio_controlable"],
             errors="coerce",
         ).clip(lower=0, upper=100)
-        componentes_elite["control_ocio"] = (
-            100 - ocio_controlable
-        )
+        componentes_elite["control_ocio"] = ocio_controlable
     if not componentes_elite.empty:
         score_elite = componentes_elite.mean(
             axis=1,
@@ -481,7 +479,7 @@ def recalcular_score_elite_por_periodo(df):
         componentes[columna] = valores.fillna(0.0).where(fue_usada)
     if "ocio_controlable" in elite.columns:
         ocio = pd.to_numeric(elite["ocio_controlable"], errors="coerce").clip(0,100)
-        componentes["control_ocio"] = 100 - ocio
+        componentes["control_ocio"] = ocio
     # Si no hay componentes elegibles, no inventar un score de cero.
     resultado.loc[mascara,"score_elite"] = componentes.mean(axis=1,skipna=True)
     return resultado
@@ -916,15 +914,16 @@ def recomendaciones_elite(registro):
                 ),
             )
         )
-    ocio = valor_numerico(registro, "ocio_controlable")
-    valores.append(
+    ocio = valor_tecnologia_registro(registro, "ocio_controlable")
+    if ocio is not None:
+        valores.append(
         (
-            100.0 - ocio,
+            ocio,
             "Control del ocio",
-            "Revisar las causas del ocio controlable y acordar acciones "
-            "para reducirlo durante el próximo período.",
+            "Revisar el registro y control de los motivos ociosos "
+            "para aumentar el porcentaje de ocio controlable.",
         )
-    )
+        )
     valores.sort(key=lambda item: item[0])
     if not valores:
         return [
@@ -934,7 +933,7 @@ def recomendaciones_elite(registro):
         ]
     return [item[2] for item in valores[:3]]
 def crear_radar_elite(registro):
-    """Crea el radar Elite; en ocio, un valor mayor significa mejor control."""
+    """Crea el radar Elite; el ocio controlable se usa directamente."""
     etiquetas = list(METRICAS_ELITE_INFORME.values())
     valores = [
         (
@@ -946,10 +945,7 @@ def crear_radar_elite(registro):
     ]
     etiquetas.append("Control del ocio")
     valores.append(
-        100.0 - valor_numerico(
-            registro,
-            "ocio_controlable",
-        )
+        valor_numerico(registro, "ocio_controlable")
     )
     cantidad = len(etiquetas)
     angulos = [
@@ -1031,7 +1027,7 @@ def crear_radar_elite_comparativo(registro, ultima_fila):
         if fila is None: return [np.nan]*7
         valores=[valor_tecnologia_registro(fila,c) for c in columnas]
         ocio=valor_tecnologia_registro(fila,'ocio_controlable')
-        valores.append(None if ocio is None else 100-ocio)
+        valores.append(None if ocio is None else ocio)
         return [np.nan if v is None or (i<6 and v<1) else v for i,v in enumerate(valores)]
     ang=np.linspace(0,2*np.pi,7,endpoint=False)
     fig,ax=plt.subplots(figsize=(7,5.2),subplot_kw={'polar':True})
@@ -1218,7 +1214,7 @@ def generar_pdf_elite_una_pagina(registro, posiciones, recomendaciones,
     def valores(fila):
         v=[valor_tecnologia_registro(fila,c) for c in cols]
         ocio=valor_tecnologia_registro(fila,'ocio_controlable')
-        v.append(None if ocio is None else 100-ocio)
+        v.append(None if ocio is None else ocio)
         return [np.nan if x is None or (i<6 and x<1) else x for i,x in enumerate(v)]
     prom=valores(registro)
     semana=valores(historico_ultima) if historico_ultima is not None else [np.nan]*7
@@ -2788,7 +2784,7 @@ with tab_informe:
                         )
                         st.caption(
                             "Para facilitar la lectura, el radar muestra "
-                            "Control del ocio = 100 - ocio controlable."
+                            "Control del ocio corresponde al porcentaje informado; mayor es mejor."
                         )
                     with columna_detalle:
                         for columna, nombre in (
