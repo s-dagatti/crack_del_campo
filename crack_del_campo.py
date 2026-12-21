@@ -1192,9 +1192,9 @@ def generar_pdf_elite_una_pagina(registro, posiciones, recomendaciones,
     prom=valores(registro)
     semana=valores(historico_ultima) if historico_ultima is not None else [np.nan]*7
     ang=np.linspace(0,2*np.pi,len(labels),endpoint=False)
-    ax=fig.add_axes([.24,.298,.52,.25],projection='polar')
+    ax=fig.add_axes([.095,.319,.43,.222],projection='polar')
     ax.set_theta_offset(np.pi/2);ax.set_theta_direction(-1)
-    ax.set_xticks(ang);ax.set_xticklabels(labels,fontsize=6.6)
+    ax.set_xticks(ang);ax.set_xticklabels(labels,fontsize=6)
     ax.set_ylim(0,100);ax.set_yticks([25,50,75,100]);ax.tick_params(axis='y',labelsize=6)
     for vals,color,name in [(prom,'#15803D','Promedio del período'),(semana,'#2563EB','Última semana')]:
         # NaN is retained so missing data never becomes a false zero.
@@ -1202,7 +1202,21 @@ def generar_pdf_elite_una_pagina(registro, posiciones, recomendaciones,
         if np.isfinite(arr).any():
             ax.plot(np.r_[ang,ang[0]],np.r_[arr,arr[0]],color=color,linewidth=2,marker='o',markersize=3,label=name)
             if np.isfinite(arr).all(): ax.fill(np.r_[ang,ang[0]],np.r_[arr,arr[0]],color=color,alpha=.09)
-    ax.legend(loc='upper center',bbox_to_anchor=(.5,-.16),fontsize=7,ncol=2,frameon=False)
+    # Cuadro numérico al lado del radar, con ambas series por tecnología.
+    box(.555,.310,.385,.239,"#F0F7F1")
+    txt(.57,.530,"TECNOLOGÍA",7.2,"#166534","bold")
+    txt(.81,.530,"PROM.",7.2,"#15803D","bold","right")
+    txt(.923,.530,"ÚLT.",7.2,"#2563EB","bold","right")
+    nombres_cortos=["AutoTrac","Turn Automation","AutoPath","Implement Guidance",
+                    "Efficiency Manager","FieldCruise","Control del ocio"]
+    def mostrar(v):
+        return f"{v:.1f}%" if np.isfinite(v) else "S/d"
+    for i,nombre in enumerate(nombres_cortos):
+        yy=.505-i*.029
+        txt(.57,yy,nombre,7.1,"#20372B")
+        txt(.81,yy,mostrar(prom[i]),7.4,"#15803D","bold","right")
+        txt(.923,yy,mostrar(semana[i]),7.4,"#2563EB","bold","right")
+    txt(.57,.291,"S/d = sin actividad válida",6.4,"#557264")
     txt(.065,.269,"RECOMENDACIONES",10,"#166534","bold")
     box(.055,.079,.89,.172,"#F4F8F5")
     y=.230
