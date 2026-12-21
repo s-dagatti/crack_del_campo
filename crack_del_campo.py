@@ -991,6 +991,29 @@ def agregar_texto_pdf(figura, x, y, texto, ancho=92, **kwargs):
     lineas = textwrap.wrap(str(texto), width=ancho) or [""]
     figura.text(x, y, "\\n".join(lineas), **kwargs)
     return y - (0.027 * len(lineas))
+def crear_radar_elite_comparativo(registro, ultima_fila):
+    """Superpone promedio del período y última semana en el radar Elite."""
+    import numpy as np
+    etiquetas=list(METRICAS_ELITE_INFORME.values())+["Control del ocio"]
+    columnas=list(METRICAS_ELITE_INFORME.keys())
+    def puntos(fila):
+        if fila is None: return [np.nan]*7
+        valores=[valor_tecnologia_registro(fila,c) for c in columnas]
+        ocio=valor_tecnologia_registro(fila,'ocio_controlable')
+        valores.append(None if ocio is None else 100-ocio)
+        return [np.nan if v is None or (i<6 and v<1) else v for i,v in enumerate(valores)]
+    ang=np.linspace(0,2*np.pi,7,endpoint=False)
+    fig,ax=plt.subplots(figsize=(7,5.2),subplot_kw={'polar':True})
+    for valores,color,nombre in [(puntos(registro),'#15803D','Promedio del período'),
+                                 (puntos(ultima_fila),'#2563EB','Última semana')]:
+        vals=np.asarray(valores,dtype=float)
+        if np.isfinite(vals).any():
+            ax.plot(np.r_[ang,ang[0]],np.r_[vals,vals[0]],color=color,marker='o',linewidth=2,label=nombre)
+            if np.isfinite(vals).all():ax.fill(np.r_[ang,ang[0]],np.r_[vals,vals[0]],color=color,alpha=.08)
+    ax.set_xticks(ang);ax.set_xticklabels(etiquetas,fontsize=8)
+    ax.set_ylim(0,100);ax.legend(loc='upper right',bbox_to_anchor=(1.35,1.15),fontsize=8)
+    fig.tight_layout();return fig
+
 def generar_pdf_basic_una_pagina(registro, posiciones, evolucion,
                                     recomendaciones, autotrac_ultima_semana,
                                     fecha_ultima_semana, periodo_analizado):
@@ -1110,6 +1133,94 @@ def generar_pdf_basic_una_pagina(registro, posiciones, evolucion,
     buffer.seek(0)
     return buffer.getvalue()
 
+def generar_pdf_elite_una_pagina(registro, posiciones, recomendaciones,
+                                   historico_ultima, fecha_ultima, periodo_analizado):
+    """Informe Elite de una página con radar comparativo y logos al pie."""
+    import numpy as np
+    from pathlib import Path
+    from matplotlib.patches import FancyBboxPatch
+    buffer = io.BytesIO()
+    fig = plt.figure(figsize=(8.27, 11.69), facecolor="white")
+    def box(x,y,w,h,c):
+        fig.add_artist(FancyBboxPatch((x,y),w,h,transform=fig.transFigure,
+                       boxstyle="round,pad=0.005,rounding_size=0.012",facecolor=c,linewidth=0))
+    def txt(x,y,t,size=9,c="#20372B",weight="normal",ha="left"):
+        fig.text(x,y,str(t),fontsize=size,color=c,fontweight=weight,ha=ha,va="center")
+    def logo(name,rect):
+        base=Path(__file__).resolve().parent
+        folders=[base,base/'assets',base/'images',base/'logos',base/'static',base/'data',Path.cwd()]
+        path=next((d/name for d in folders if (d/name).is_file()),None)
+        if path is None: path=next((f for f in base.rglob(name) if f.is_file()),None)
+        if path is None:
+            st.warning(f"No se encontró el logo {name} en el proyecto.")
+            return
+        try:
+            ax=fig.add_axes(rect);ax.imshow(plt.imread(str(path)));ax.set_aspect('equal');ax.axis('off')
+        except (OSError,ValueError) as exc: st.warning(f"No se pudo cargar {name}: {exc}")
+    box(.055,.905,.89,.072,"#14532D")
+    txt(.5,.947,"CRACK DEL CAMPO",15,"white","bold","center")
+    txt(.5,.923,"INFORME DE PARTICIPANTE  |  ELITE",7.5,"#D9F99D","bold","center")
+    box(.055,.755,.89,.137,"#F0F7F1")
+    txt(.075,.872,"DATOS DEL PARTICIPANTE",10,"#166534","bold")
+    def field(x,y,label,value):
+        txt(x,y,label.upper(),7,"#557264","bold")
+        v=str(value);txt(x,y-.019,v[:44]+"…" if len(v)>45 else v,8.5)
+    field(.075,.841,"Cliente",texto_seguro(registro.get('cliente')))
+    field(.53,.841,"Operario",texto_seguro(registro.get('operario')))
+    field(.075,.795,"Organización",texto_seguro(registro.get('organizacion')))
+    field(.53,.795,"Sucursal",texto_seguro(registro.get('sucursal')))
+    txt(.075,.766,"SERIE: "+texto_seguro(registro.get('numero_serie')),7.8,"#345848")
+    if periodo_analizado:
+        txt(.53,.766,f"PERÍODO: {periodo_analizado[0]:%d/%m/%Y} al {periodo_analizado[1]:%d/%m/%Y}",7.8,"#345848")
+    box(.055,.668,.89,.066,"#E4F4E8")
+    txt(.075,.713,"SCORE ELITE PROMEDIO",8,"#166534","bold")
+    txt(.075,.685,f"{valor_numerico(registro,'score_elite'):.1f}",18,"#166534","bold")
+    txt(.53,.713,"ÚLTIMA SEMANA ANALIZADA",8,"#0F766E","bold")
+    txt(.53,.685,f"{fecha_ultima:%d/%m/%Y}" if fecha_ultima is not None else "Sin datos",12,"#0F766E","bold")
+    box(.055,.593,.89,.056,"#EAF0F9")
+    for x,label,key,total in [(.075,"POSICIÓN CONCI","general","total_general"),(.53,"POSICIÓN SUCURSAL","sucursal","total_sucursal")]:
+        val=f"{posiciones[key]} / {posiciones[total]}" if posiciones.get(key) is not None else "Sin posición"
+        txt(x,.633,label,8,"#284C80","bold");txt(x,.609,val,13,"#153D73","bold")
+    txt(.065,.568,"RADAR DE TECNOLOGÍAS: PROMEDIO VS. ÚLTIMA SEMANA",9.5,"#166534","bold")
+    labels=list(METRICAS_ELITE_INFORME.values())+["Control del ocio"]
+    cols=list(METRICAS_ELITE_INFORME.keys())
+    def valores(fila):
+        v=[valor_tecnologia_registro(fila,c) for c in cols]
+        ocio=valor_tecnologia_registro(fila,'ocio_controlable')
+        v.append(None if ocio is None else 100-ocio)
+        return [np.nan if x is None or (i<6 and x<1) else x for i,x in enumerate(v)]
+    prom=valores(registro)
+    semana=valores(historico_ultima) if historico_ultima is not None else [np.nan]*7
+    ang=np.linspace(0,2*np.pi,len(labels),endpoint=False)
+    ax=fig.add_axes([.24,.298,.52,.25],projection='polar')
+    ax.set_theta_offset(np.pi/2);ax.set_theta_direction(-1)
+    ax.set_xticks(ang);ax.set_xticklabels(labels,fontsize=6.6)
+    ax.set_ylim(0,100);ax.set_yticks([25,50,75,100]);ax.tick_params(axis='y',labelsize=6)
+    for vals,color,name in [(prom,'#15803D','Promedio del período'),(semana,'#2563EB','Última semana')]:
+        # NaN is retained so missing data never becomes a false zero.
+        arr=np.array(vals,dtype=float)
+        if np.isfinite(arr).any():
+            ax.plot(np.r_[ang,ang[0]],np.r_[arr,arr[0]],color=color,linewidth=2,marker='o',markersize=3,label=name)
+            if np.isfinite(arr).all(): ax.fill(np.r_[ang,ang[0]],np.r_[arr,arr[0]],color=color,alpha=.09)
+    ax.legend(loc='upper center',bbox_to_anchor=(.5,-.16),fontsize=7,ncol=2,frameon=False)
+    txt(.065,.269,"RECOMENDACIONES",10,"#166534","bold")
+    box(.055,.079,.89,.172,"#F4F8F5")
+    y=.230
+    for i,rec in enumerate(recomendaciones,1):
+        for j,line in enumerate(textwrap.wrap(str(rec),width=100,break_long_words=False)):
+            if y<.103: break
+            txt(.075 if j==0 else .098,y,(f"{i}. " if j==0 else "")+line,7.8,"#263F32")
+            y-=.016
+        y-=.006
+        if y<.103: break
+    fig.add_artist(plt.Line2D([.065,.935],[.071,.071],transform=fig.transFigure,color="#D3E3D8",linewidth=.8))
+    logo('isg.png',[.072,.018,.14,.041]);logo('john-deere-logo.png',[.788,.018,.14,.041])
+    txt(.5,.044,"Crack del Campo",8,"#166534","bold","center")
+    txt(.5,.027,"Seguimiento de adopción tecnológica",6.5,"#6B8073",ha="center")
+    with PdfPages(buffer) as pdf: pdf.savefig(fig)
+    plt.close(fig);buffer.seek(0)
+    return buffer.getvalue()
+
 def generar_pdf_informe(
     registro,
     categoria,
@@ -1121,12 +1232,18 @@ def generar_pdf_informe(
     autotrac_ultima_semana=None,
     fecha_ultima_semana=None,
     periodo_analizado=None,
+    elite_ultima_fila=None,
 ):
     """Genera el PDF descargable en memoria."""
     if categoria == "BASIC":
         return generar_pdf_basic_una_pagina(
             registro, posiciones, evolucion, recomendaciones,
             autotrac_ultima_semana, fecha_ultima_semana, periodo_analizado,
+        )
+    if categoria == "ELITE":
+        return generar_pdf_elite_una_pagina(
+            registro, posiciones, recomendaciones, elite_ultima_fila,
+            fecha_ultima_semana, periodo_analizado,
         )
     buffer = io.BytesIO()
     columna_score = (
@@ -2599,7 +2716,21 @@ with tab_informe:
                     )
                 else:
                     st.markdown("#### Indicadores Elite")
-                    figura_radar = crear_radar_elite(registro)
+                    # Última semana por fecha de cierre, sin sustituir nulos por cero.
+                    elite_ultima_fila = None
+                    elite_ultima_fecha = None
+                    semanas_elite = historico_informe.loc[
+                        (historico_informe["categoria"] == "ELITE") &
+                        (historico_informe["numero_serie"] == numero_serie_informe)
+                    ].copy()
+                    if not semanas_elite.empty:
+                        fechas_elite = pd.to_datetime(semanas_elite["fecha_fin"], errors="coerce")
+                        if fechas_elite.notna().any():
+                            elite_ultima_fecha = fechas_elite.max()
+                            elite_ultima_fila = semanas_elite.loc[
+                                fechas_elite.eq(elite_ultima_fecha)
+                            ].iloc[-1]
+                    figura_radar = crear_radar_elite_comparativo(registro, elite_ultima_fila)
                     columna_radar, columna_detalle = st.columns(
                         [2, 1]
                     )
@@ -2635,10 +2766,10 @@ with tab_informe:
                         registro
                     )
                 st.markdown("#### Recomendaciones para mejorar")
-                if categoria_informe == "BASIC":
+                if categoria_informe in ("BASIC", "ELITE"):
                     st.caption("Podés editar las recomendaciones sugeridas antes de descargar el PDF. Una recomendación por línea.")
                     clave_recomendaciones = (
-                        f"recomendaciones_basic_{numero_serie_informe}_"
+                        f"recomendaciones_{categoria_informe.lower()}_{numero_serie_informe}_"
                         f"{periodo_informe[0]:%Y%m%d}_{periodo_informe[1]:%Y%m%d}"
                     )
                     texto_editado = st.text_area(
@@ -2660,8 +2791,10 @@ with tab_informe:
                     figura_radar=figura_radar,
                     figura_evolucion=figura_evolucion,
                     autotrac_ultima_semana=autotrac_ultima if categoria_informe == "BASIC" else None,
-                    fecha_ultima_semana=ultima_fecha if categoria_informe == "BASIC" else None,
+                    fecha_ultima_semana=(ultima_fecha if categoria_informe == "BASIC"
+                                         else elite_ultima_fecha),
                     periodo_analizado=periodo_informe,
+                    elite_ultima_fila=elite_ultima_fila if categoria_informe == "ELITE" else None,
                 )
                 nombre_serie_archivo = (
                     texto_seguro(numero_serie_informe, "sin_serie")
