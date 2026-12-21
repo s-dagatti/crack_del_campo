@@ -31,7 +31,7 @@ st.caption("Seguimiento de participantes")
 # =====================================================
 # Cambiar esta versión obliga a Streamlit a reconstruir
 # el dataframe cuando se modifica la lógica del tablero.
-CACHE_VERSION = "ranking_periodo_v6_umbral_tecnologia"
+CACHE_VERSION = "elite_score_por_periodo_v7"
 @st.cache_data(ttl=3600)
 def load_data(cache_version):
     """
@@ -455,6 +455,37 @@ def construir_evolucion_semanal(
     )
     evolucion.index.name = "Semana"
     return evolucion
+def recalcular_score_elite_por_periodo(df):
+    """Score Elite por máquina: excluye tecnologías nunca usadas en el período.
+
+    Una tecnología se considera utilizada si registró un valor > 0 en al
+    menos una semana. Si fue utilizada, aporta cada semana, incluyendo
+    las semanas sin actividad (0) al score. El control del ocio conserva
+    la regla anterior: participa solo si está informado.
+    """
+    if df.empty or "numero_serie" not in df.columns or "categoria" not in df.columns:
+        return df.copy()
+    resultado = df.copy()
+    mascara = resultado["categoria"].astype(str).str.upper().eq("ELITE")
+    elite = resultado.loc[mascara].copy()
+    if elite.empty:
+        return resultado
+    componentes = pd.DataFrame(index=elite.index)
+    for columna in METRICAS_TECNOLOGIA_ELITE:
+        if columna in elite.columns:
+            valores = pd.to_numeric(elite[columna], errors="coerce").clip(0,100)
+        else:
+            valores = pd.Series(float("nan"), index=elite.index)
+        # La elegibilidad es por número de serie, sobre el período filtrado.
+        fue_usada = valores.gt(0).groupby(elite["numero_serie"], dropna=False).transform("any")
+        componentes[columna] = valores.fillna(0.0).where(fue_usada)
+    if "ocio_controlable" in elite.columns:
+        ocio = pd.to_numeric(elite["ocio_controlable"], errors="coerce").clip(0,100)
+        componentes["control_ocio"] = 100 - ocio
+    # Si no hay componentes elegibles, no inventar un score de cero.
+    resultado.loc[mascara,"score_elite"] = componentes.mean(axis=1,skipna=True)
+    return resultado
+
 def consolidar_periodo(df):
     """
     Consolida todas las semanas seleccionadas en una fila
@@ -473,8 +504,8 @@ def consolidar_periodo(df):
     """
     if df.empty:
         return df.copy()
-    resultado = calcular_scores_ajustados(
-        df.copy()
+    resultado = recalcular_score_elite_por_periodo(
+        calcular_scores_ajustados(df.copy())
     )
     # =================================================
     # FECHAS
@@ -1759,9 +1790,9 @@ if (
 basic_historico = df_filtrado[
     df_filtrado["categoria"] == "BASIC"
 ].copy()
-elite_historico = df_filtrado[
+elite_historico = recalcular_score_elite_por_periodo(df_filtrado[
     df_filtrado["categoria"] == "ELITE"
-].copy()
+].copy())
 # =====================================================
 # CONSOLIDACIÓN DEL PERÍODO
 # =====================================================
@@ -2502,7 +2533,9 @@ with tab_informe:
         st.info("Seleccioná las dos fechas del período para generar el informe.")
         st.stop()
     periodo_informe = tuple(pd.Timestamp(f).normalize() for f in rango_informe)
-    historico_informe = filtrar_periodo_informe(df, periodo_informe)
+    historico_informe = recalcular_score_elite_por_periodo(
+        filtrar_periodo_informe(df, periodo_informe)
+    )
     basic_informe = consolidar_periodo(
         historico_informe[
             historico_informe["categoria"] == "BASIC"
