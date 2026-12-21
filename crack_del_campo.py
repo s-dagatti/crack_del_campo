@@ -991,6 +991,94 @@ def agregar_texto_pdf(figura, x, y, texto, ancho=92, **kwargs):
     lineas = textwrap.wrap(str(texto), width=ancho) or [""]
     figura.text(x, y, "\\n".join(lineas), **kwargs)
     return y - (0.027 * len(lineas))
+def generar_pdf_basic_una_pagina(registro, posiciones, evolucion,
+                                    recomendaciones, autotrac_ultima_semana,
+                                    fecha_ultima_semana, periodo_analizado):
+    """Informe Basic A4, una página, con gráfico y recomendaciones editadas."""
+    from matplotlib.patches import FancyBboxPatch
+    from matplotlib.dates import DateFormatter
+    import matplotlib.dates as mdates
+    buffer = io.BytesIO()
+    fig = plt.figure(figsize=(8.27, 11.69), facecolor="white")
+    def box(x, y, w, h, color, radius=0.012):
+        fig.add_artist(FancyBboxPatch((x,y), w,h, transform=fig.transFigure,
+                       boxstyle=f"round,pad=0.005,rounding_size={radius}",
+                       linewidth=0, facecolor=color))
+    def txt(x,y,text,size=9,color="#20372B",weight="normal",ha="left"):
+        fig.text(x,y,str(text),fontsize=size,color=color,fontweight=weight,ha=ha,va="center")
+    box(.055,.91,.89,.065,"#14532D")
+    txt(.08,.949,"CRACK DEL CAMPO",17,"white","bold")
+    txt(.08,.924,"INFORME DE PARTICIPANTE  |  BASIC",8,"#D9F99D","bold")
+    txt(.92,.942,"TRACTORES",8,"white","bold","right")
+    # Participant information as compact two-column table.
+    box(.055,.755,.89,.137,"#F0F7F1")
+    txt(.075,.872,"DATOS DEL PARTICIPANTE",10,"#166534","bold")
+    def field(x,y,label,value):
+        txt(x,y,label.upper(),7,"#557264","bold")
+        value=str(value)
+        txt(x,y-.019,(value[:44]+"…") if len(value)>45 else value,8.5)
+    field(.075,.841,"Cliente",texto_seguro(registro.get("cliente")))
+    field(.53,.841,"Operario",texto_seguro(registro.get("operario")))
+    field(.075,.795,"Organización",texto_seguro(registro.get("organizacion")))
+    field(.53,.795,"Sucursal",texto_seguro(registro.get("sucursal")))
+    txt(.075,.766,"SERIE: "+texto_seguro(registro.get("numero_serie")),7.8,"#345848")
+    if periodo_analizado is not None:
+        periodo=f"{periodo_analizado[0]:%d/%m/%Y} al {periodo_analizado[1]:%d/%m/%Y}"
+    else:
+        periodo="Período seleccionado"
+    txt(.53,.766,"PERÍODO: "+periodo,7.8,"#345848")
+    # Highlight the percentage and rankings.
+    avg=formatear_porcentaje_tecnologia(valor_tecnologia_registro(registro,"autotrac"))
+    last=formatear_porcentaje_tecnologia(autotrac_ultima_semana)
+    for x,label,value,color in [(.055,"AUTOTRAC PROMEDIO",avg,"#166534"),
+                                (.51,"ÚLTIMA SEMANA",last,"#0F766E")]:
+        box(x,.657,.435,.077,"#E4F4E8" if x==.055 else "#E3F5F3")
+        txt(x+.018,.714,label,8,color,"bold")
+        txt(x+.018,.680,value,21,color,"bold")
+    if fecha_ultima_semana is not None:
+        txt(.53,.647,f"Cierre de semana: {fecha_ultima_semana:%d/%m/%Y}",7.3,"#557264")
+    box(.055,.566,.89,.062,"#EAF0F9")
+    for x,label,key,total in [(.075,"POSICIÓN CONCI","general","total_general"),
+                               (.53,"POSICIÓN SUCURSAL","sucursal","total_sucursal")]:
+        value=(f"{posiciones[key]} / {posiciones[total]}"
+               if posiciones.get(key) is not None else "Sin posición")
+        txt(x,.609,label,8,"#284C80","bold")
+        txt(x,.581,value,15,"#153D73","bold")
+    txt(.065,.543,"EVOLUCIÓN SEMANAL DE AUTOTRAC",10,"#166534","bold")
+    # Inset chart occupies only part of the page, never a second page.
+    ax=fig.add_axes([.115,.343,.79,.175])
+    if not evolucion.empty and "AutoTrac" in evolucion:
+        serie=pd.to_numeric(evolucion["AutoTrac"],errors="coerce").dropna()
+        if not serie.empty:
+            ax.plot(serie.index,serie.values,color="#15803D",marker="o",markersize=3,linewidth=1.7)
+            ax.xaxis.set_major_formatter(DateFormatter("%d/%m"))
+            ax.xaxis.set_major_locator(mdates.AutoDateLocator(maxticks=7))
+        else:
+            ax.text(.5,.5,"Sin actividad válida",ha="center",va="center",transform=ax.transAxes)
+    else:
+        ax.text(.5,.5,"Sin datos semanales",ha="center",va="center",transform=ax.transAxes)
+    ax.set_ylim(0,100);ax.set_ylabel("Uso (%)",fontsize=8)
+    ax.tick_params(labelsize=7);ax.grid(alpha=.2)
+    for spine in ("top","right"): ax.spines[spine].set_visible(False)
+    txt(.065,.309,"RECOMENDACIONES",10,"#166534","bold")
+    box(.055,.075,.89,.215,"#F4F8F5")
+    # Wrap by width and clamp to available vertical space.
+    y=.269
+    for i,rec in enumerate(recomendaciones,1):
+        lines=textwrap.wrap(str(rec),width=100,break_long_words=False)
+        if not lines: continue
+        for j,line in enumerate(lines):
+            if y<.103: break
+            txt(.075 if j==0 else .098,y,(f"{i}. " if j==0 else "")+line,8,"#263F32")
+            y-=.018
+        y-=.008
+        if y<.103: break
+    txt(.065,.046,"Crack del Campo  |  Seguimiento de adopción tecnológica",7,"#6B8073")
+    with PdfPages(buffer) as pdf: pdf.savefig(fig)
+    plt.close(fig)
+    buffer.seek(0)
+    return buffer.getvalue()
+
 def generar_pdf_informe(
     registro,
     categoria,
@@ -1004,6 +1092,11 @@ def generar_pdf_informe(
     periodo_analizado=None,
 ):
     """Genera el PDF descargable en memoria."""
+    if categoria == "BASIC":
+        return generar_pdf_basic_una_pagina(
+            registro, posiciones, evolucion, recomendaciones,
+            autotrac_ultima_semana, fecha_ultima_semana, periodo_analizado,
+        )
     buffer = io.BytesIO()
     columna_score = (
         "score_basic"
@@ -2511,8 +2604,22 @@ with tab_informe:
                         registro
                     )
                 st.markdown("#### Recomendaciones para mejorar")
-                for recomendacion in recomendaciones:
-                    st.markdown(f"- {recomendacion}")
+                if categoria_informe == "BASIC":
+                    st.caption("Podés editar las recomendaciones sugeridas antes de descargar el PDF. Una recomendación por línea.")
+                    clave_recomendaciones = (
+                        f"recomendaciones_basic_{numero_serie_informe}_"
+                        f"{periodo_informe[0]:%Y%m%d}_{periodo_informe[1]:%Y%m%d}"
+                    )
+                    texto_editado = st.text_area(
+                        "Recomendaciones del informe",
+                        value="\n".join(recomendaciones),
+                        height=155,
+                        key=clave_recomendaciones,
+                    )
+                    recomendaciones = [linea.strip() for linea in texto_editado.splitlines() if linea.strip()]
+                else:
+                    for recomendacion in recomendaciones:
+                        st.markdown(f"- {recomendacion}")
                 pdf_informe = generar_pdf_informe(
                     registro=registro,
                     categoria=categoria_informe,
