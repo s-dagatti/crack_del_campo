@@ -1033,9 +1033,6 @@ def generar_pdf_basic_una_pagina(registro, posiciones, evolucion,
             st.warning(f"No se pudo leer el logo {nombre}: {error}")
             return False
     box(.055,.905,.89,.072,"#14532D")
-    # Sin recuadros blancos: las áreas de los logos son transparentes.
-    insertar_logo("isg.png", [.073,.920,.119,.043])
-    insertar_logo("john-deere-logo.png", [.813,.920,.114,.043])
     txt(.5,.947,"CRACK DEL CAMPO",15,"white","bold","center")
     txt(.5,.923,"INFORME DE PARTICIPANTE  |  BASIC",7.5,"#D9F99D","bold","center")
     # Participant information as compact two-column table.
@@ -1101,7 +1098,13 @@ def generar_pdf_basic_una_pagina(registro, posiciones, evolucion,
             y-=.018
         y-=.008
         if y<.103: break
-    txt(.065,.046,"Crack del Campo  |  Seguimiento de adopción tecnológica",7,"#6B8073")
+    # Pie de página institucional: logos separados del contenido.
+    fig.add_artist(plt.Line2D([.065,.935],[.071,.071],transform=fig.transFigure,
+                              color="#D3E3D8",linewidth=.8))
+    insertar_logo("isg.png", [.072,.018,.14,.041])
+    insertar_logo("john-deere-logo.png", [.788,.018,.14,.041])
+    txt(.5,.044,"Crack del Campo",8,"#166534","bold","center")
+    txt(.5,.027,"Seguimiento de adopción tecnológica",6.5,"#6B8073",ha="center")
     with PdfPages(buffer) as pdf: pdf.savefig(fig)
     plt.close(fig)
     buffer.seek(0)
